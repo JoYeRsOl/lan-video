@@ -35,6 +35,36 @@ const content = (id) => `/api/videos/${id}/content`;
 const prepare = (app, id) => app.inject({
   method: 'POST', url: `/api/videos/${id}/prepare`, headers: { 'x-video-prepare': '1' },
 });
+const checkpoint = (app, payload, headers = { 'x-watch-session': '1' }) =>
+  app.inject({ method: 'POST', url: '/api/watch-session', payload, headers });
+
+test('persists a shared checkpoint and rejects old writers and changed source files', async (t) => {
+  const { app, videos } = await setup(t, { 'watch.mp4': 'video' });
+  const [video] = await catalog(app);
+  const read = async (server) => (await server.inject('/api/watch-session')).json().session;
+  assert.equal(await read(app), null);
+  const value = { id: video.id, revision: video.revision, variant: null,
+    position: 14.25, rate: 1.5, writer: 'a'.repeat(32), sequence: 1, claim: true };
+  assert.equal((await checkpoint(app, value, {})).statusCode, 400);
+  assert.equal((await checkpoint(app, { ...value, position: -1 })).statusCode, 400);
+  assert.equal((await checkpoint(app, { ...value, claim: false })).statusCode, 409);
+  assert.equal((await checkpoint(app, value)).statusCode, 204);
+  assert.deepEqual(await read(app), { video, position: 14.25, rate: 1.5 });
+  assert.equal((await checkpoint(app, { ...value, claim: false, position: 4, sequence: 3 })).statusCode, 204);
+  assert.equal((await checkpoint(app, { ...value, claim: false, position: 9, sequence: 2 })).statusCode, 409);
+  assert.equal((await checkpoint(app, { ...value, writer: 'b'.repeat(32), position: 22 })).statusCode, 204);
+  assert.equal((await checkpoint(app, { ...value, claim: false, position: 50, sequence: 4 })).statusCode, 409);
+  await app.close();
+  const restarted = await createServer({ videoDir: videos });
+  try {
+    assert.deepEqual(await read(restarted), { video, position: 22, rate: 1.5 });
+    await writeFile(join(videos, video.name), 'replacement');
+    assert.equal(await read(restarted), null);
+    assert.equal((await checkpoint(restarted, value)).statusCode, 404);
+  } finally {
+    await restarted.close();
+  }
+});
 
 test('configuration validates the folder, port and exact IPv4 binding', async () => {
   assert.deepEqual(readConfig({ VIDEO_DIR: 'videos' }), {
@@ -68,7 +98,7 @@ test('serves only the web UI and top-level regular MP4s without paths; updates t
   assert.deepEqual(entries.map(({ name, size }) => ({ name, size })), [
     { name: 'Ролик 2.MP4', size: 6 }, { name: 'Ролик 10.mp4', size: 3 },
   ]);
-  assert.deepEqual(Object.keys(entries[0]).sort(), ['id', 'name', 'size']);
+  assert.deepEqual(Object.keys(entries[0]).sort(), ['id', 'name', 'revision', 'size']);
   assert.equal((await app.inject(content(entries[0].id))).body, 'video2');
   for (const id of ['unknown', 'secret.txt', '%2e%2e%2fsecret.txt', '%2e%2e%5csecret.txt', 'C%3A%5csecret.txt']) {
     assert.equal((await app.inject(content(id))).statusCode, 404);
@@ -327,6 +357,13 @@ test('saves MKV and MP4 variants and track metadata, shows only the preferred ve
     const other = await choose({ ...selection, subtitle: null, audio: null });
     assert.equal(other.statusCode, 200, other.body);
     assert.notEqual(other.json().variant, variant);
+    assert.equal((await checkpoint(app, { id, revision, variant, position: 1.25, rate: 1,
+      writer: crypto.randomUUID().replaceAll('-', ''), sequence: 1, claim: true })).statusCode, 204);
+    const resumed = (await app.inject('/api/watch-session')).json().session;
+    assert.equal(resumed.position, 1.25);
+    assert.equal(resumed.video.revision, revision);
+    assert.equal(resumed.video.prepared.variant, variant);
+    assert.equal(resumed.video.prepared.tracks.subtitle.index, subtitle[0].index);
     const plain = join(base, `${name}-plain.mp4`);
     await writeFile(plain, (await app.inject(`${content(id)}?variant=${other.json().variant}`)).rawPayload);
     const frameHash = async (path) => (await run(ffmpeg, [

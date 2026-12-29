@@ -24,6 +24,8 @@ function sourceVersion(id, stats) {
   return `${id}:${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}`;
 }
 
+export const sourceRevision = (version) => createHash('sha256').update(version).digest('hex');
+
 export async function createCatalog(directory) {
   let root;
   let rootStats;
@@ -91,7 +93,7 @@ export async function createCatalog(directory) {
           !sameEntry(after, opened) || !await isOriginalRoot()) return null;
 
       const result = {
-        file,
+        file, name,
         size: Number(opened.size),
         format: extname(name).slice(1).toLowerCase(),
         version: sourceVersion(id, opened),

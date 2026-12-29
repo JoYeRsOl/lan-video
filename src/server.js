@@ -2,9 +2,10 @@ import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createCatalog } from './catalog.js';
+import { createCatalog, sourceRevision } from './catalog.js';
 import { createMkvCache, MkvError } from './mkv.js';
 import { parseRange } from './range.js';
+import { createWatchSession, validCheckpoint } from './watch-session.js';
 
 const publicDirectory = fileURLToPath(new URL('../public/', import.meta.url));
 const validProgressToken = (token) => typeof token === 'string' && /^[a-f0-9]{32}$/.test(token);
@@ -27,6 +28,7 @@ function sendMediaError(error, request, reply) {
 export async function createServer({ videoDir, ffmpegPath, cacheDir, logger = false }) {
   const catalog = await createCatalog(videoDir);
   const mkv = createMkvCache(ffmpegPath, cacheDir ? resolve(cacheDir) : join(catalog.root, '.lan-video-cache'));
+  const session = await createWatchSession(join(catalog.root, '.lan-video-session.json'));
   const app = Fastify({ logger });
   app.register(fastifyStatic, { root: publicDirectory, serve: false });
   app.addHook('preClose', async () => mkv.stop());
@@ -46,14 +48,48 @@ export async function createServer({ videoDir, ffmpegPath, cacheDir, logger = fa
   app.get('/', (_request, reply) => reply.sendFile('index.html', { cacheControl: false }));
   app.get('/styles.css', (_request, reply) => reply.sendFile('styles.css', { cacheControl: false }));
   app.get('/app.js', (_request, reply) => reply.sendFile('app.js', { cacheControl: false }));
+
+  async function sessionVideo({ id, revision, variant }) {
+    const source = await catalog.openVideo(id);
+    if (!source) return null;
+    await source.file.close();
+    if (sourceRevision(source.version) !== revision) return null;
+    if (variant === null) {
+      return source.format === 'mp4' ? { id, revision, name: source.name, size: source.size } : null;
+    }
+    const prepared = await mkv.preferred(source.version, variant);
+    if (!prepared) return null;
+    return { id, revision, name: `${source.name.slice(0, -extname(source.name).length)}.mp4`,
+      size: prepared.size, sourceFormat: source.format.toUpperCase(), prepared };
+  }
+
+  app.get('/api/watch-session', async (_request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const saved = session.read();
+    const video = saved && await sessionVideo(saved);
+    return { session: video ? { video, position: saved.position, rate: saved.rate } : null };
+  });
+
+  app.post('/api/watch-session', { bodyLimit: 2048 }, async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const value = request.body;
+    if (request.headers['x-watch-session'] !== '1' || !validCheckpoint(value) || typeof value.claim !== 'boolean') {
+      return reply.code(400).send({ error: 'Некорректная сессия просмотра.' });
+    }
+    if (!await sessionVideo(value)) return reply.code(404).send({ error: 'Версия видео недоступна.' });
+    if (!await session.save(value, value.claim)) return reply.code(409).send({ error: 'Просмотр продолжен на другом устройстве или обновление устарело.' });
+    return reply.code(204).send();
+  });
+
   app.get('/api/videos', async (_request, reply) => {
     reply.header('Cache-Control', 'no-store');
     const entries = [];
     for (const { version, ...video } of await catalog.list()) {
+      video.revision = sourceRevision(version);
       const prepared = await mkv.preferred(version);
       const extension = extname(video.name);
       entries.push(prepared ? {
-        id: video.id, name: `${video.name.slice(0, -extension.length)}.mp4`,
+        id: video.id, revision: video.revision, name: `${video.name.slice(0, -extension.length)}.mp4`,
         size: prepared.size, sourceFormat: extension.slice(1).toUpperCase(), prepared,
       } : video);
     }

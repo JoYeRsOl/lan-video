@@ -16,12 +16,19 @@ const savedTracks = document.querySelector('#saved-tracks');
 const encodingProgress = document.querySelector('#encoding-progress');
 const encodingBar = document.querySelector('#encoding-bar');
 const encodingDetail = document.querySelector('#encoding-detail');
+const resumeSession = document.querySelector('#resume-session');
+const continueWatching = document.querySelector('#continue-watching');
+const resumeDescription = document.querySelector('#resume-description');
 const formatNumber = new Intl.NumberFormat('ru', { maximumFractionDigits: 1 });
 let selected = null;
 let operation;
 let tracks;
 let retry;
 let catalogItems = [];
+let playback;
+let savedSession;
+let sessionRequest = 0;
+let lastCheckpoint = Promise.resolve();
 const networkError = 'Не удалось загрузить видео. Проверьте подключение к Windows и повторите попытку.';
 
 function formatSize(size) {
@@ -159,6 +166,80 @@ function formatTime(seconds) {
   return fields.join(':');
 }
 
+function sessionLabel(session) {
+  savedSession = session;
+  resumeSession.hidden = !session;
+  resumeDescription.textContent = session ? `${session.video.name} · ${formatTime(session.position)}` : '';
+}
+
+async function readSession() {
+  const request = ++sessionRequest;
+  try {
+    await lastCheckpoint;
+    const response = await fetch('/api/watch-session', { signal: AbortSignal.timeout(5000) });
+    if (!response.ok) return;
+    const { session } = await response.json();
+    if (request === sessionRequest) sessionLabel(session);
+    return session;
+  } catch {
+    // Session sync is optional; a network problem must not interrupt playback.
+  }
+}
+
+function checkpoint({ takeOver = false, force = true, keepalive = false } = {}) {
+  const state = playback;
+  if (!state?.ready || state.source !== player.src || player.error || !state.video.revision ||
+      !Number.isFinite(player.currentTime) || (player.seeking && !keepalive)) return;
+  if (takeOver && !state.writer) {
+    state.writer = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    state.sequence = 0;
+    state.claimed = false;
+    state.last = -Infinity;
+  }
+  if (!state.writer || (!force && (player.paused || performance.now() - state.last < 5000))) return;
+  const position = player.ended ? 0 : Math.round(player.currentTime * 1000) / 1000;
+  const rate = player.playbackRate;
+  if (state.claimed && state.sent?.position === position && state.sent.rate === rate) return;
+  if (state.claiming) {
+    state.pending = true;
+    return;
+  }
+  const claim = !state.claimed;
+  state.claiming = claim;
+  state.last = performance.now();
+  const sequence = ++state.sequence;
+  const writer = state.writer;
+  const update = { id: state.video.id, revision: state.video.revision, variant: state.variant ?? null,
+    writer, sequence, position, rate, claim };
+  state.sent = { position, rate };
+  const request = fetch('/api/watch-session', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Watch-Session': '1' },
+    body: JSON.stringify(update), keepalive: true,
+  }).then((response) => {
+    if (state.writer !== writer || sequence !== state.sequence) return;
+    if (response.ok) {
+      state.claimed = true;
+      if (playback === state) sessionLabel({ video: state.video, position, rate });
+    }
+    else if (response.status === 409 || response.status === 404) {
+      state.writer = undefined;
+      if (playback === state) readSession();
+    } else state.sent = undefined;
+  }).catch(() => {
+    if (state.writer === writer && sequence === state.sequence) state.sent = undefined;
+  }).finally(() => {
+    if (claim) {
+      state.claiming = false;
+      if (state.pending) {
+        state.pending = false;
+        if (state.claimed && playback === state) checkpoint();
+      }
+    }
+  });
+  lastCheckpoint = request;
+}
+
 function showEncodingProgress(progress) {
   encodingProgress.hidden = false;
   if (progress.phase === 'encoding' && progress.percent != null) encodingBar.value = progress.percent;
@@ -226,7 +307,7 @@ async function prepareVideo(video, selection) {
     }
     let preparedVideo;
     if (result.prepared) {
-      preparedVideo = { id: video.id, name: video.name.replace(/\.[^.]+$/, '.mp4'),
+      preparedVideo = { id: video.id, revision: video.revision, name: video.name.replace(/\.[^.]+$/, '.mp4'),
         size: result.prepared.size, sourceFormat: video.sourceFormat ?? video.name.split('.').at(-1).toUpperCase(),
         prepared: result.prepared };
       catalogItems = catalogItems.map((item) => item.id === video.id ? preparedVideo : item);
@@ -241,7 +322,7 @@ async function prepareVideo(video, selection) {
     showPrepared(selected);
     const time = player.hasAttribute('src') ? player.currentTime : 0;
     const autoplay = !player.hasAttribute('src') || !player.paused;
-    playSource(selected, selected.prepared?.variant, time, autoplay, again);
+    playSource(selected, selected.prepared?.variant, time, autoplay, again, { saveOnLoad: !autoplay });
   } catch {
     if (!controller.signal.aborted) showVideoError(networkError, again);
   } finally {
@@ -250,7 +331,7 @@ async function prepareVideo(video, selection) {
   }
 }
 
-function selectVideo(video) {
+function selectVideo(video, resume) {
   operation?.abort();
   operation = undefined;
   encodingProgress.hidden = true;
@@ -270,22 +351,23 @@ function selectVideo(video) {
   openTracks.hidden = isMkv;
   openTracks.textContent = video.prepared ? 'Изменить дорожки' : 'Выбрать дорожки';
   if (isMkv) {
+    playback = undefined;
     player.removeAttribute('src');
     player.load();
     player.hidden = true;
     placeholder.hidden = true;
     readTracks(video, true);
   } else {
-    playSource(video, video.prepared?.variant, 0, true, async () => {
+    playSource(video, video.prepared?.variant, resume?.position ?? 0, true, async () => {
       const items = await loadCatalog();
       if (selected?.id !== video.id) return;
       const current = items?.find((item) => item.id === video.id);
       if (current) selectVideo(current);
-    });
+    }, { rate: resume?.rate });
   }
 }
 
-function playSource(video, variant, time, autoplay, again) {
+function playSource(video, variant, time, autoplay, again, { rate = player.playbackRate, saveOnLoad = false } = {}) {
   retry = again;
   playerStatus.textContent = '';
   placeholder.hidden = true;
@@ -293,11 +375,19 @@ function playSource(video, variant, time, autoplay, again) {
   const query = variant ? `?variant=${encodeURIComponent(variant)}` : /\.mp4$/i.test(video.name) ? '?original=1' : '';
   player.src = `${apiUrl(video)}/content${query}`;
   const source = player.src;
-  if (time > 0) {
-    player.addEventListener('loadedmetadata', () => {
-      if (player.src === source) player.currentTime = Math.min(time, player.duration);
-    }, { once: true });
-  }
+  const state = playback = { video, variant, source, ready: false };
+  player.addEventListener('loadedmetadata', () => {
+    if (playback !== state || player.src !== source) return;
+    player.playbackRate = rate;
+    if (time > 0) player.currentTime = Math.min(time, player.duration);
+    const ready = () => {
+      if (playback !== state) return;
+      state.ready = true;
+      if (saveOnLoad || !player.paused) checkpoint({ takeOver: true });
+    };
+    if (player.seeking) player.addEventListener('seeked', ready, { once: true });
+    else ready();
+  }, { once: true });
   if (autoplay) player.play().catch((error) => {
     if (player.src === source && !player.error && error.name === 'NotAllowedError' && !operation) {
       playerStatus.textContent = 'Видео готово. Нажмите кнопку воспроизведения в плеере.';
@@ -377,7 +467,30 @@ player.addEventListener('playing', () => {
   retryVideo.hidden = true;
 });
 
-refresh.addEventListener('click', loadCatalog);
+player.addEventListener('play', () => checkpoint({ takeOver: true }));
+for (const event of ['pause', 'seeked', 'ratechange', 'ended']) {
+  player.addEventListener(event, () => checkpoint({ keepalive: true }));
+}
+player.addEventListener('timeupdate', () => checkpoint({ force: false }));
+window.addEventListener('pagehide', () => checkpoint({ keepalive: true }));
+window.addEventListener('pageshow', readSession);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) checkpoint({ keepalive: true });
+  else readSession();
+});
+
+continueWatching.addEventListener('click', async () => {
+  continueWatching.disabled = true;
+  const before = selected;
+  try {
+    const latest = await readSession();
+    const resume = latest === undefined ? savedSession : latest;
+    if (resume && before === selected) selectVideo(resume.video, resume);
+  } finally {
+    continueWatching.disabled = false;
+  }
+});
+refresh.addEventListener('click', () => { loadCatalog(); readSession(); });
 openTracks.addEventListener('click', () => { if (selected) readTracks(selected); });
 trackForm.addEventListener('submit', (event) => {
   event.preventDefault();
@@ -385,3 +498,4 @@ trackForm.addEventListener('submit', (event) => {
 });
 retryVideo.addEventListener('click', () => retry?.());
 loadCatalog();
+readSession();

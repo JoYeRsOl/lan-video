@@ -44,9 +44,9 @@ export function createPreparedStore(root) {
     return null;
   }
 
-  async function preferred(version) {
+  async function preferred(version, variant) {
     const directory = location(version);
-    const entry = await find(directory, await read(directory));
+    const entry = await find(directory, await read(directory), variant);
     return entry && publicEntry(entry);
   }
 

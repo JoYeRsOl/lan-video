@@ -1,2 +1,5 @@
 node_modules/
 .env
+.lan-video-cache/
+.lan-video-session.json
+.lan-video-session.json.*.tmp
