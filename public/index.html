@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>LAN Video — локальный видеокаталог</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="identity"><span class="logo" aria-hidden="true">▶</span><strong>LAN Video</strong></div>
+    <span class="network">Локальная сеть</span>
+  </header>
+  <main class="layout">
+    <section class="viewer" aria-labelledby="player-title">
+      <div class="screen">
+        <div class="placeholder" id="placeholder">
+          <span class="play-mark" aria-hidden="true">▶</span>
+          <p>Выберите видео из списка</p>
+        </div>
+        <video id="player" controls playsinline preload="metadata" aria-label="Видеоплеер" hidden></video>
+      </div>
+      <div class="details">
+        <span class="eyebrow">ПРОСМОТР</span>
+        <h1 id="player-title">Ничего не выбрано</h1>
+        <p class="saved-tracks" id="saved-tracks" hidden></p>
+        <p class="notice" id="player-status" role="status"></p>
+        <div id="encoding-progress" hidden>
+          <progress id="encoding-bar" max="100" aria-label="Прогресс перекодирования" aria-describedby="encoding-detail"></progress>
+          <p id="encoding-detail"></p>
+        </div>
+        <button type="button" id="open-tracks" hidden>Выбрать дорожки</button>
+        <form id="track-form" hidden>
+          <fieldset id="track-fields">
+            <legend>Дорожки</legend>
+            <label>Видео <select id="video-track" required></select></label>
+            <label>Звук <select id="audio-track"></select></label>
+            <label>Субтитры <select id="subtitle-track"></select></label>
+            <button type="submit">Применить дорожки</button>
+            <p class="track-note">Другая комбинация дорожек может потребовать новой подготовки видео.</p>
+          </fieldset>
+        </form>
+        <button type="button" id="retry-video" hidden>Повторить загрузку</button>
+      </div>
+    </section>
+    <aside class="library" aria-labelledby="library-title">
+      <header class="library-header">
+        <div>
+          <span class="eyebrow">КАТАЛОГ</span>
+          <h2 id="library-title">Видеофайлы</h2>
+        </div>
+        <button type="button" id="refresh">Обновить</button>
+      </header>
+      <p id="catalog-status" class="catalog-status" role="status">Загружаем каталог…</p>
+      <ul id="video-list" class="video-list"></ul>
+    </aside>
+  </main>
+  <footer>MP4 и MKV · MKV подготавливаются на Windows перед воспроизведением.</footer>
+</body>
+</html>

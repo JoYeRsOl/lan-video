@@ -1,0 +1,65 @@
+:root {
+  font: 16px/1.5 system-ui, sans-serif;
+  color: #eef2fb;
+  background: #10131c;
+  color-scheme: dark;
+  --muted: #aeb9ce;
+  --accent: #8be4cb;
+  --border: #303a4e;
+  --panel: #191f2d;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { max-width: 1440px; margin: auto; padding: clamp(16px, 4vw, 54px); }
+.masthead { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 28px; }
+.identity { display: flex; align-items: center; gap: 12px; font-size: 1.2rem; }
+.logo { display: grid; place-items: center; width: 36px; height: 36px; color: #101c19; background: var(--accent); border-radius: 10px; font-size: .9rem; padding-left: 2px; }
+.network { color: var(--accent); font-size: .82rem; border: 1px solid var(--border); border-radius: 99px; padding: 4px 10px; }
+.layout { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(280px, 1fr); gap: 20px; align-items: start; }
+.viewer, .library { border: 1px solid var(--border); border-radius: 16px; overflow: hidden; background: var(--panel); }
+.screen { position: relative; aspect-ratio: 16 / 9; background: #080b10; }
+.placeholder, video { position: absolute; inset: 0; width: 100%; height: 100%; }
+.placeholder { display: grid; place-content: center; justify-items: center; color: var(--muted); gap: 12px; text-align: center; padding: 10px; }
+.play-mark { display: grid; place-items: center; border: 1px solid var(--border); border-radius: 50%; width: 56px; height: 56px; color: var(--accent); padding-left: 3px; }
+.placeholder p, .catalog-status { margin: 0; }
+.details, .library-header { padding: 18px; }
+.library-header { display: flex; align-items: center; gap: 8px; justify-content: space-between; flex-wrap: wrap; }
+.eyebrow { font-size: .7rem; letter-spacing: .14em; font-weight: 700; color: var(--accent); }
+h1, h2 { margin: 3px 0 0; line-height: 1.25; overflow-wrap: anywhere; }
+h1 { font-size: clamp(1.25rem, 3vw, 1.8rem); }
+h2 { font-size: 1.15rem; }
+.notice { color: #ffc3b5; margin: 10px 0; }
+.notice:empty { margin: 0; }
+#encoding-progress { margin: 10px 0 14px; color: var(--muted); font-size: .875rem; }
+#encoding-bar { display: block; width: 100%; height: .75rem; accent-color: var(--accent); }
+#encoding-detail { margin: 6px 0 0; }
+.saved-tracks { color: var(--accent); font-size: .85rem; overflow-wrap: anywhere; margin: 8px 0; }
+.catalog-status { padding: 0 18px 14px; color: var(--muted); font-size: .875rem; }
+.video-list { list-style: none; padding: 0; margin: 0; max-height: 56vh; overflow: auto; }
+.video-list li { border-top: 1px solid var(--border); }
+button { border: 1px solid var(--border); border-radius: 8px; background: #222b3e; color: inherit; font: inherit; cursor: pointer; padding: 6px 10px; font-size: .85rem; }
+button:hover:not(:disabled) { background: #2e3b53; }
+button:disabled { opacity: .6; cursor: wait; }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+#track-form { margin-block: 12px; }
+#track-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; min-width: 0; border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+#track-fields legend, #track-fields label, .track-note { color: var(--muted); font-size: .85rem; }
+#track-fields label { display: grid; gap: 4px; }
+#track-fields select { min-width: 0; width: 100%; border: 1px solid var(--border); border-radius: 6px; padding: 6px; font: inherit; color: inherit; background: #222b3e; }
+#track-fields button, .track-note { grid-column: 1 / -1; }
+#track-fields button { justify-self: start; }
+.track-note { margin: 0; }
+.video-list button { display: grid; gap: 3px; width: 100%; text-align: left; background: transparent; border: 0; border-radius: 0; padding: 11px 18px; overflow-wrap: anywhere; }
+.video-list button[aria-pressed="true"] { background: #213a3a; box-shadow: inset 3px 0 var(--accent); }
+.file-size, footer { color: var(--muted); font-size: .8rem; }
+.file-tracks { color: var(--accent); font-size: .8rem; }
+footer { margin-top: 20px; }
+
+@media (max-width: 740px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .video-list { max-height: 42vh; }
+}
+@media (max-width: 460px) {
+  #track-fields { grid-template-columns: minmax(0, 1fr); }
+}
